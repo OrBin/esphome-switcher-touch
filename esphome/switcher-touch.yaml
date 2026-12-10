@@ -1,0 +1,244 @@
+esphome:
+  name: switcher-touch
+  friendly_name: Switcher Touch
+  on_boot:
+    priority: -100
+    then:
+      - text_sensor.template.publish:
+          id: reset_reason
+          state: !lambda return ESP.getResetReason().c_str();
+
+esp8266:
+  board: esp01_1m  # 1 MB flash
+  restore_from_flash: true
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [switcher_mcu]
+
+# Logs over the API only. Serial logging defaults to UART0, which is the Nuvoton link.
+logger:
+  baud_rate: 0
+
+api:
+  encryption:
+    key: !secret api_key
+  actions:
+    - action: turn_on_for
+      variables:
+        minutes: int
+      then:
+        - lambda: id(mcu).turn_on_for(minutes);
+
+ota:
+  - platform: esphome
+    encryption: {}  # reuses the API key; a password costs flash
+    # The OTA receive loop blocks loop(); keep ACKing the Nuvoton so it does not reset the ESP.
+    on_progress:
+      - lambda: id(mcu).service_uart();
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Light sleep made the ESP miss the router's DHCPOFFER.
+  power_save_mode: none
+  # Optional: remove manual_ip to use DHCP. A static address worked around a router whose DHCPOFFER never reached the ESP.
+  manual_ip:
+    static_ip: !secret static_ip
+    gateway: !secret gateway
+    subnet: 255.255.255.0
+    dns1: !secret gateway
+  ap:
+    ssid: switcher-touch  # fallback AP, open (no password)
+
+captive_portal:
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+uart:
+  id: mcu_uart
+  tx_pin: GPIO1
+  rx_pin: GPIO3
+  baud_rate: 38400
+
+output:
+  - platform: gpio
+    id: touch_ic_reset
+    pin: GPIO15  # strapping pin: must be LOW at boot
+
+switcher_mcu:
+  id: mcu
+  uart_id: mcu_uart
+  touch_pad: center_touch
+  auto_off_minutes: auto_off
+  power_on_state: power_on_state
+  disable_hold_timer: disable_hold_timer
+  time_id: ha_time
+  relay:
+    name: Boiler
+  relay_actual:
+    name: Relay actual
+  mcu_link:
+    name: MCU link
+  power:
+    id: power
+    name: Power
+  # Factory calibration from one device. Use the value from your own dump: see "Power calibration" in the README.
+  power_calibration: 12588900
+  power_raw:
+    name: Power raw
+  off_at:
+    name: Off at
+
+binary_sensor:
+  - platform: gpio
+    id: center_touch
+    name: Center touch
+    pin:
+      number: GPIO4
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 30ms
+      - lambda: |-
+          if (id(mcu).touch_suppressed()) return {};  // the touch IC reset glitches the pad
+          return x;
+    on_multi_click:
+      - timing:
+          - ON for at most 2s
+          - OFF for at least 0.3s
+        then:
+          - event.trigger: {id: touch_event, event_type: center_press}
+      - timing:
+          - ON for at least 2s
+        then:
+          - event.trigger: {id: touch_event, event_type: center_hold}
+
+  - platform: gpio
+    id: wifi_touch
+    name: WiFi touch
+    pin:
+      number: GPIO5
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 30ms
+    on_multi_click:
+      - timing:
+          - ON for at most 2s
+          - OFF for at least 0.3s
+        then:
+          - event.trigger: {id: touch_event, event_type: wifi_press}
+      - timing:
+          - ON for 2s to 10s
+          - OFF for at least 0.3s
+        then:
+          - event.trigger: {id: touch_event, event_type: wifi_hold}
+      - timing:
+          - ON for at least 10s
+        then:
+          - event.trigger: {id: touch_event, event_type: wifi_setup}
+          - lambda: id(mcu).enter_setup_mode();
+
+event:
+  - platform: template
+    id: touch_event
+    name: Touch
+    event_types: [center_press, center_hold, wifi_press, wifi_hold, wifi_setup]
+
+number:
+  - platform: template
+    id: auto_off
+    name: Auto-off
+    icon: mdi:timer-off-outline
+    unit_of_measurement: min
+    min_value: 0  # 0 = never
+    max_value: 720
+    step: 15
+    initial_value: 180  # stock: 3 h
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+  - platform: template
+    id: timer_minutes
+    name: Timer duration
+    icon: mdi:timer-outline
+    unit_of_measurement: min
+    min_value: 5
+    max_value: 720
+    step: 5
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+    mode: box
+
+select:
+  - platform: template
+    id: power_on_state
+    name: Power-on state
+    options: [Always off, Restore]
+    initial_option: Always off
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+switch:
+  - platform: template
+    id: disable_hold_timer
+    name: Disable hold timer
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+
+button:
+  - platform: template
+    name: Start timer
+    icon: mdi:timer-play-outline
+    on_press:
+      - lambda: id(mcu).turn_on_for(id(timer_minutes).state);
+  - platform: template
+    name: Restart touch chip
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(mcu).suppress_touch(2500);
+      - output.turn_on: touch_ic_reset
+      - delay: 1s
+      - output.turn_off: touch_ic_reset
+  - platform: restart
+    name: Restart
+    entity_category: diagnostic
+
+sensor:
+  # kWh for the Home Assistant Energy dashboard. Counts on the device, so it keeps counting while HA is down.
+  # No restore: it would write the flash every minute while the heater is on. HA treats the drop to 0 after a
+  # restart as a meter reset.
+  - platform: integration
+    name: Energy
+    sensor: power
+    time_unit: h
+    integration_method: left
+    restore: false
+    unit_of_measurement: kWh
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+  - platform: wifi_signal
+    name: WiFi signal
+    update_interval: 60s
+  - platform: uptime
+    name: Uptime
+
+text_sensor:
+  - platform: template
+    id: reset_reason
+    name: Reset reason
+    icon: mdi:restart-alert
+    entity_category: diagnostic
+    update_interval: never

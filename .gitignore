@@ -1,0 +1,11 @@
+# Holds WiFi credentials and device keys: never commit.
+*.bin
+esphome/secrets.yaml
+
+# Build output and caches
+esphome/.esphome/
+__pycache__/
+analysis/disasm/*.pkl
+
+.DS_Store
+.idea/
