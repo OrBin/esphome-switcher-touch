@@ -99,6 +99,7 @@ class SwitcherMCU : public Component, public uart::UARTDevice {
   bool started_{false};
   bool relay_on_{false};
   optional<bool> relay_actual_{};
+  uint32_t last_relay_report_ms_{0};
   uint32_t relay_sent_ms_{0};
   bool relay_dirty_{true};
   uint32_t deadline_ms_{0};  // 0 = no auto-off
