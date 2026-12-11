@@ -55,13 +55,13 @@ it turns on with the full Auto-off time.
 
 | Entity | Use |
 |---|---|
-| Boiler | The relay. On from here uses the Auto-off time. |
-| Off at | Time the heater turns off, or unknown when it is off or has no timer. |
+| Boiler | Requested relay state. Turning it on uses the Auto-off time. |
+| Off at | Scheduled switch-off time, or unknown when the timer is inactive. |
 | Auto-off | Minutes until auto-off after a normal on (0 = never). Default 180, like stock. |
 | Timer duration + Start timer | Turn on for a set time (default 20 min). |
 | Touch | Events: `center_press`, `center_hold`, `wifi_press`, `wifi_hold`, `wifi_setup`. |
 | Power-on state, Disable hold timer | Settings, see Behavior. |
-| Relay actual | Relay state as the Nuvoton reports it. |
+| Relay actual | Relay state reported by the Nuvoton. Unknown after 10 s without a relay report. |
 | Center touch, WiFi touch | Pad state: on while touched. |
 | MCU link | Disconnected after 10 s without frames from the Nuvoton. |
 | Power | Load power in watts, from the factory calibration (see [Power calibration](#power-calibration)). |

@@ -180,10 +180,10 @@ void SwitcherMCU::handle_frame_(uint8_t flag, uint8_t cmd, const uint8_t *data, 
 }
 
 void SwitcherMCU::set_actual_(bool on) {
-  if (this->relay_actual_.has_value() && *this->relay_actual_ == on)
-    return;
+  this->last_relay_report_ms_ = millis();
+  const bool changed = this->relay_actual_ != on;
   this->relay_actual_ = on;
-  if (this->relay_actual_sensor_ != nullptr)
+  if (this->relay_actual_sensor_ != nullptr && (changed || !this->relay_actual_sensor_->has_state()))
     this->relay_actual_sensor_->publish_state(on);
 }
 
@@ -394,6 +394,11 @@ void SwitcherMCU::end_setup_mode_() {
 void SwitcherMCU::loop() {
   this->service_uart();
   const uint32_t now = millis();
+
+  // A heartbeat shows that the link works. Only a relay report keeps the displayed state current.
+  if (this->relay_actual_sensor_ != nullptr && this->relay_actual_sensor_->has_state() &&
+      now - this->last_relay_report_ms_ >= MCU_LINK_TIMEOUT_MS)
+    this->relay_actual_sensor_->invalidate_state();
 
   if (this->mcu_link_sensor_ != nullptr) {
     const bool link = this->last_frame_ms_ != 0 && now - this->last_frame_ms_ < MCU_LINK_TIMEOUT_MS;
